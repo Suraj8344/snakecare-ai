@@ -71,7 +71,7 @@ async def hospital(session: DatabaseSession, hospital_id: UUID) -> HospitalFacil
 
 
 def can_manage(user: CurrentUser, facility: HospitalFacility) -> bool:
-    return user.role == "government_admin" or (
+    return (
         user.role == "hospital_admin" and facility.managed_by_user_id == user.id
     )
 
@@ -143,12 +143,11 @@ async def workspace(
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     managed_query = select(HospitalFacility).where(HospitalFacility.is_active.is_(True))
-    if user.role != "government_admin":
-        managed_query = managed_query.where(
-            HospitalFacility.managed_by_user_id == user.id
-            if user.role == "hospital_admin"
-            else HospitalFacility.id.is_(None)
-        )
+    managed_query = managed_query.where(
+        HospitalFacility.managed_by_user_id == user.id
+        if user.role == "hospital_admin"
+        else HospitalFacility.id.is_(None)
+    )
     managed = list(await session.scalars(managed_query))
     ids = [h.id for h in managed]
     mine = await session.scalar(

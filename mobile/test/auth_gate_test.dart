@@ -180,6 +180,6 @@ void main() {
 
     expect(find.text('Manage Users & Hospital Staff'), findsOneWidget);
     expect(find.text('Review Hospital Claims'), findsOneWidget);
-    expect(find.text('Manage ambulances'), findsOneWidget);
+    expect(find.text('Manage ambulances'), findsNothing);
   });
 }

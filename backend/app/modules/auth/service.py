@@ -147,6 +147,8 @@ class AuthService:
         target = await self._repository.get_user(target_user_id)
         if target is None:
             raise InvalidCredentialsError
+        if new_role == UserRole.DOCTOR or target.role == UserRole.DOCTOR.value:
+            raise PermissionDeniedError("Doctor membership is managed by the hospital authority")
         if target.id == actor.id and new_role != UserRole.GOVERNMENT_ADMIN:
             raise PermissionDeniedError("Government administrators cannot demote themselves")
         if new_role == UserRole.HOSPITAL_ADMIN:

@@ -166,10 +166,10 @@ async def test_government_admin_can_assign_role() -> None:
         response = await client.patch(
             f"/api/v1/auth/users/{patient['user']['id']}/role",
             headers=admin_headers,
-            json={"role": "doctor"},
+            json={"role": "hospital_admin", "hospital_employee_id": "TEST-ROLE-001"},
         )
         assert response.status_code == 200
-        assert response.json()["role"] == "doctor"
+        assert response.json()["role"] == "hospital_admin"
 
         patient_headers = {"Authorization": f"Bearer {patient['access_token']}"}
         forbidden = await client.get("/api/v1/auth/users", headers=patient_headers)
@@ -298,12 +298,57 @@ async def test_patient_controls_clinician_read_access() -> None:
         doctor = await exchange(client, "doctor-identity-token-valid-length")
         admin = await exchange(client, "admin-token-with-valid-length")
         admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
-        role_change = await client.patch(
+        blocked = await client.patch(
             f"/api/v1/auth/users/{doctor['user']['id']}/role",
             headers=admin_headers,
             json={"role": "doctor"},
         )
+        assert blocked.status_code == 403
+        manager = await exchange(client, "clinical-manager-valid-token")
+        role_change = await client.patch(
+            f"/api/v1/auth/users/{manager['user']['id']}/role",
+            headers=admin_headers,
+            json={"role": "hospital_admin", "hospital_employee_id": "CLINIC-001"},
+        )
         assert role_change.status_code == 200
+        manager = await exchange(client, "clinical-manager-valid-token")
+        manager_headers = {"Authorization": f"Bearer {manager['access_token']}"}
+        now = datetime.now(UTC).isoformat()
+        facility = await client.post(
+            "/api/v1/hospital-coordination/facilities",
+            headers=manager_headers,
+            json={
+                "name": "Clinical test hospital",
+                "address": "Synthetic street 123",
+                "city": "Pune",
+                "latitude": 18.5,
+                "longitude": 73.8,
+                "data_source": "hospital_reported",
+                "source_updated_at": now,
+                "capabilities": {"data_source": "hospital_reported", "verified_at": now},
+            },
+        )
+        assert facility.status_code == 201, facility.text
+        enrollment = {
+            "hospital_id": facility.json()["id"],
+            "email": doctor["user"]["email"],
+            "verification_reference": "REG-123",
+        }
+        assert (
+            await client.post("/api/v1/hospital-doctors", headers=admin_headers, json=enrollment)
+        ).status_code == 403
+        enrolled = await client.post(
+            "/api/v1/hospital-doctors", headers=manager_headers, json=enrollment
+        )
+        assert enrolled.status_code == 201, enrolled.text
+        assert (
+            await client.post("/api/v1/hospital-doctors", headers=manager_headers, json=enrollment)
+        ).status_code == 409
+        roster = await client.get("/api/v1/hospital-doctors", headers=manager_headers)
+        assert len(roster.json()["doctors"]) == 1
+        assert (
+            await client.get("/api/v1/hospital-doctors", headers=admin_headers)
+        ).status_code == 403
         doctor = await exchange(client, "doctor-identity-token-valid-length")
         doctor_headers = {"Authorization": f"Bearer {doctor['access_token']}"}
         patient_headers = {"Authorization": f"Bearer {patient['access_token']}"}

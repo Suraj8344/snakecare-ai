@@ -21,6 +21,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.infrastructure.database.base import Base, UUIDTimestampMixin
 
 
+class HospitalDoctor(UUIDTimestampMixin, Base):
+    __tablename__ = "hospital_doctors"
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    hospital_id: Mapped[UUID] = mapped_column(ForeignKey("hospital_facilities.id"), index=True)
+    assigned_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    verification_reference: Mapped[str] = mapped_column(String(120))
+
+
 class HospitalClaimRequest(UUIDTimestampMixin, Base):
     __tablename__ = "hospital_claim_requests"
     __table_args__ = (

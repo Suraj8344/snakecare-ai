@@ -113,6 +113,20 @@ async def test_hospital_approval_assignment_private_gps_and_end_trip():
         trip = response.json()["id"]
         assign = f"{base}/trips/{trip}/assign"
         assert (
+            await client.post(assign, headers=headers(admin), json={"driver_id": driver_id})
+        ).status_code == 403
+        assert (
+            await client.post(
+                f"{base}/drivers/{driver_id}/review",
+                headers=headers(admin),
+                json={"status": "approved"},
+            )
+        ).status_code == 403
+        government_workspace = await client.get(f"{base}/workspace", headers=headers(admin))
+        assert government_workspace.json()["managed_hospitals"] == []
+        assert government_workspace.json()["registrations"] == []
+        assert government_workspace.json()["trips"] == []
+        assert (
             await client.post(assign, headers=headers(manager), json={"driver_id": driver_id})
         ).status_code == 409
         assert (

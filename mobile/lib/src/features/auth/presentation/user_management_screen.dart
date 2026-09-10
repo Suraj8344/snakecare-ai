@@ -180,16 +180,12 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
               Align(
                 alignment: Alignment.centerRight,
                 child: PopupMenuButton<UserRole>(
-                  enabled: !_saving,
+                  enabled: !_saving && user.role != UserRole.doctor,
                   onSelected: (role) => _changeRole(user, role),
                   itemBuilder: (_) => [
                     const PopupMenuItem(
                       value: UserRole.patient,
                       child: Text('Set as patient'),
-                    ),
-                    const PopupMenuItem(
-                      value: UserRole.doctor,
-                      child: Text('Set as doctor'),
                     ),
                     PopupMenuItem(
                       value: UserRole.hospitalAdmin,

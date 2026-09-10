@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:snakecare_mobile/src/features/hospital_dashboard/presentation/authority_workspace.dart';
 import 'package:snakecare_mobile/src/features/ambulance_tracking/tracking_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -756,6 +758,11 @@ class RoleHomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (kIsWeb && modulePreview == null &&
+        (session.user.role == UserRole.hospitalAdmin ||
+            session.user.role == UserRole.governmentAdmin)) {
+      return AuthorityWorkspace(session: session);
+    }
     if (!driverPortal &&
         modulePreview == '6' &&
         session.user.role == UserRole.patient) {
@@ -989,7 +996,9 @@ class RoleHomeScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 12),
                       ],
-                      if (!driverPortal && session.user.role != UserRole.doctor)
+                      if (!driverPortal &&
+                          (session.user.role == UserRole.patient ||
+                              session.user.role == UserRole.hospitalAdmin))
                         FilledButton.icon(
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
