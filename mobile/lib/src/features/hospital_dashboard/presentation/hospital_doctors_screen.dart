@@ -130,7 +130,7 @@ class _HospitalDoctorsScreenState extends ConsumerState<HospitalDoctorsScreen> {
                 initialValue: _hospital,
                 decoration: const InputDecoration(labelText: 'Your hospital'),
                 items: [
-                  for (final h in _data!['hospitals'] as List)
+            for (final h in (_data!['hospitals'] as List).cast<Map<String, dynamic>>())
                     DropdownMenuItem(
                         value: h['id'] as String,
                         child: Text(h['name'] as String),),
@@ -162,7 +162,7 @@ class _HospitalDoctorsScreenState extends ConsumerState<HospitalDoctorsScreen> {
                 const Padding(
                     padding: EdgeInsets.all(20),
                     child: Text('No doctors enrolled yet.'),),
-              for (final doctor in _data!['doctors'] as List)
+        for (final doctor in (_data!['doctors'] as List).cast<Map<String, dynamic>>())
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.medical_services_outlined),

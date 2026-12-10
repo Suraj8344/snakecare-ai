@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:snakecare_mobile/src/core/config/app_config.dart';
 import 'package:snakecare_mobile/src/core/localization/app_localizations.dart';
+import 'package:snakecare_mobile/src/core/theme/app_theme.dart';
 import 'package:snakecare_mobile/src/features/auth/data/auth_repository.dart';
 import 'package:snakecare_mobile/src/features/auth/domain/auth_session.dart';
 import 'package:snakecare_mobile/src/features/auth/presentation/auth_controller.dart';
@@ -92,6 +93,7 @@ class _AuthGateState extends ConsumerState<AuthGate> {
         onRoleSelected: _selectRole,
         driverPortal: _driverPortal,
         onDriverSelected: _selectDriver,
+        onBack: _handleLoginBack,
       ),
       data: (session) {
         if (session == null) {
@@ -100,6 +102,7 @@ class _AuthGateState extends ConsumerState<AuthGate> {
             onRoleSelected: _selectRole,
             driverPortal: _driverPortal,
             onDriverSelected: _selectDriver,
+            onBack: _handleLoginBack,
           );
         }
         if (_requestedRole case final requested?
@@ -117,11 +120,18 @@ class _AuthGateState extends ConsumerState<AuthGate> {
             session.user.role != UserRole.governmentAdmin) {
           return StaffWebAccessScreen(session: session);
         }
+        if (!kIsWeb && session.user.role != UserRole.patient) {
+          return MobileAppAccessScreen(session: session);
+        }
         return RoleHomeScreen(
           session: session,
           modulePreview: requestedModule,
           antivenomToken: requestedAntivenomToken,
           driverPortal: _driverPortal && session.user.role == UserRole.patient,
+          onPortalChanged: (driverPortal) => setState(() {
+            _requestedRole = UserRole.patient;
+            _driverPortal = driverPortal;
+          }),
         );
       },
     );
@@ -136,6 +146,17 @@ class _AuthGateState extends ConsumerState<AuthGate> {
         _requestedRole = UserRole.patient;
         _driverPortal = true;
       });
+
+  void _handleLoginBack() {
+    if (_requestedRole != null || _driverPortal) {
+      setState(() {
+        _requestedRole = null;
+        _driverPortal = false;
+      });
+      return;
+    }
+    Navigator.of(context).maybePop();
+  }
 }
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -146,12 +167,14 @@ class LoginScreen extends ConsumerStatefulWidget {
     this.message,
     this.driverPortal = false,
     this.onDriverSelected,
+    this.onBack,
   });
   final String? message;
   final UserRole? selectedRole;
   final ValueChanged<UserRole> onRoleSelected;
   final bool driverPortal;
   final VoidCallback? onDriverSelected;
+  final VoidCallback? onBack;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -173,6 +196,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
+      appBar: AppBar(
+        leading: BackButton(onPressed: widget.onBack),
+        title: const Text('SnakeCare'),
+      ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -186,7 +213,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.fromLTRB(28, 26, 28, 24),
-                      color: const Color(0xFF1E88E5),
+                      color: AppTheme.primaryGreen,
                       child: const Column(
                         children: [
                           CircleAvatar(
@@ -195,7 +222,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             child: Icon(
                               Icons.health_and_safety,
                               size: 38,
-                              color: Color(0xFF1E88E5),
+                              color: AppTheme.primaryGreen,
                             ),
                           ),
                           SizedBox(height: 12),
@@ -229,15 +256,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 .textTheme
                                 .headlineSmall
                                 ?.copyWith(
-                                  color: const Color(0xFF263338),
+                                  color: AppTheme.textDark,
                                   fontWeight: FontWeight.w800,
                                 ),
                           ),
                           const SizedBox(height: 6),
-                          const Text(
-                            'Secure access for patients and authorized teams',
+                          Text(
+                            AppConfig.staffWebOnly
+                                ? 'Secure access for verified authorities'
+                                : 'Emergency care for patients and ambulance drivers',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: Color(0xFF5C6870)),
+                            style: const TextStyle(color: AppTheme.textMuted),
                           ),
                           const SizedBox(height: 18),
                           Text(
@@ -255,6 +284,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             runSpacing: 8,
                             children: [
                               if (!AppConfig.staffWebOnly)
+                                _portalChip(
+                                  role: UserRole.patient,
+                                  label: 'Patient',
+                                  icon: Icons.person_outline,
+                                ),
+                              if (!AppConfig.staffWebOnly)
                                 ChoiceChip(
                                   label: const Text('Ambulance Driver'),
                                   avatar:
@@ -264,28 +299,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       ? null
                                       : (_) => widget.onDriverSelected!(),
                                 ),
-                              if (!AppConfig.staffWebOnly)
+                              if (AppConfig.staffWebOnly)
                                 _portalChip(
-                                  role: UserRole.doctor,
-                                  label: 'Doctor',
-                                  icon: Icons.medical_services_outlined,
+                                  role: UserRole.hospitalAdmin,
+                                  label: 'Hospital Authority',
+                                  icon: Icons.local_hospital_outlined,
                                 ),
-                              if (!AppConfig.staffWebOnly)
+                              if (AppConfig.staffWebOnly)
                                 _portalChip(
-                                  role: UserRole.patient,
-                                  label: 'Patient',
-                                  icon: Icons.person_outline,
+                                  role: UserRole.governmentAdmin,
+                                  label: 'Government Authority',
+                                  icon: Icons.account_balance_outlined,
                                 ),
-                              _portalChip(
-                                role: UserRole.hospitalAdmin,
-                                label: 'Hospital Authority',
-                                icon: Icons.local_hospital_outlined,
-                              ),
-                              _portalChip(
-                                role: UserRole.governmentAdmin,
-                                label: 'Government Authority',
-                                icon: Icons.account_balance_outlined,
-                              ),
                             ],
                           ),
                           const SizedBox(height: 10),
@@ -332,7 +357,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 children: [
                                   const Icon(
                                     Icons.info_outline,
-                                    color: Color(0xFFFB8C00),
+                                    color: AppTheme.warningOrange,
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
@@ -674,6 +699,55 @@ class StaffWebAccessScreen extends ConsumerWidget {
       );
 }
 
+class MobileAppAccessScreen extends ConsumerWidget {
+  const MobileAppAccessScreen({required this.session, super.key});
+
+  final AuthSession session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+        appBar: AppBar(title: const Text('SnakeCare Mobile')),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.phone_android,
+                      size: 54,
+                      color: AppTheme.primaryGreen,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'This app is for patients and ambulance drivers.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'The signed-in ${_roleLabel(session.user.role)} account should use the SnakeCare hospital and government web portal.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed:
+                          ref.read(authControllerProvider.notifier).logout,
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Sign in with a patient account'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 String _roleLabel(UserRole role) => switch (role) {
       UserRole.patient => 'Patient',
       UserRole.doctor => 'Doctor',
@@ -749,16 +823,19 @@ class RoleHomeScreen extends ConsumerWidget {
     this.modulePreview,
     this.antivenomToken,
     this.driverPortal = false,
+    this.onPortalChanged,
   });
 
   final AuthSession session;
   final String? modulePreview;
   final String? antivenomToken;
   final bool driverPortal;
+  final ValueChanged<bool>? onPortalChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (kIsWeb && modulePreview == null &&
+    if (kIsWeb &&
+        modulePreview == null &&
         (session.user.role == UserRole.hospitalAdmin ||
             session.user.role == UserRole.governmentAdmin)) {
       return AuthorityWorkspace(session: session);
@@ -798,6 +875,9 @@ class RoleHomeScreen extends ConsumerWidget {
     };
     return Scaffold(
       appBar: AppBar(
+        leading: driverPortal
+            ? BackButton(onPressed: () => onPortalChanged?.call(false))
+            : null,
         title: Text(driverPortal ? 'Ambulance Driver' : portalTitle),
         actions: [
           IconButton(
@@ -821,10 +901,32 @@ class RoleHomeScreen extends ConsumerWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!kIsWeb && session.user.role == UserRole.patient) ...[
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment<bool>(
+                              value: false,
+                              icon: Icon(Icons.person_outline),
+                              label: Text('Patient'),
+                            ),
+                            ButtonSegment<bool>(
+                              value: true,
+                              icon: Icon(Icons.local_shipping_outlined),
+                              label: Text('Driver'),
+                            ),
+                          ],
+                          selected: {driverPortal},
+                          onSelectionChanged: onPortalChanged == null
+                              ? null
+                              : (selection) =>
+                                  onPortalChanged!(selection.first),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
                       const Icon(
                         Icons.health_and_safety,
                         size: 56,
-                        color: Color(0xFFE53935),
+                        color: AppTheme.emergencyRed,
                       ),
                       const SizedBox(height: 12),
                       Text(
@@ -874,7 +976,7 @@ class RoleHomeScreen extends ConsumerWidget {
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE53935),
+                            color: AppTheme.emergencyRed,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Column(
@@ -911,7 +1013,7 @@ class RoleHomeScreen extends ConsumerWidget {
                                 },
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Colors.white,
-                                  foregroundColor: const Color(0xFFE53935),
+                                  foregroundColor: AppTheme.emergencyRed,
                                 ),
                                 icon: const Icon(Icons.call),
                                 label: Text(context.tr('call_112')),

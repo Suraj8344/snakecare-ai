@@ -1,1 +1,36 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"codeblooded1-3064a","appId":"1:687238992871:android:5bde7c2ff233880a8f6342","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"codeblooded1-3064a","configurations":{"android":"1:687238992871:android:5bde7c2ff233880a8f6342","web":"1:687238992871:web:91e6be907bd8533e8f6342"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "codeblooded1-3064a",
+          "appId": "1:687238992871:android:5bde7c2ff233880a8f6342",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "codeblooded1-3064a",
+          "configurations": {
+            "android": "1:687238992871:android:5bde7c2ff233880a8f6342",
+            "web": "1:687238992871:web:91e6be907bd8533e8f6342"
+          }
+        }
+      }
+    }
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

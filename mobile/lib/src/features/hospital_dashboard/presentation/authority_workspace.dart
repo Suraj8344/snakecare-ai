@@ -38,6 +38,14 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
 
   void _select(int index) => setState(() => _selected = index);
 
+  void _goBack() {
+    if (_selected != 0) {
+      _select(0);
+      return;
+    }
+    ref.read(authControllerProvider.notifier).logout();
+  }
+
   Widget _navigation() => Container(
         width: 248,
         color: Colors.white,
@@ -49,12 +57,19 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
                 padding: EdgeInsets.fromLTRB(24, 28, 24, 8),
                 child: Row(
                   children: [
-                    Icon(Icons.health_and_safety,
-                        color: Color(0xFF1F7A4D), size: 30,),
+                    Icon(
+                      Icons.health_and_safety,
+                      color: Color(0xFF1F7A4D),
+                      size: 30,
+                    ),
                     SizedBox(width: 10),
-                    Text('SnakeCare',
-                        style: TextStyle(
-                            fontSize: 24, fontWeight: FontWeight.w700,),),
+                    Text(
+                      'SnakeCare',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -69,19 +84,46 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
                 Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  child: ListTile(
-                    selected: _selected == i,
-                    selectedColor: Colors.white,
-                    selectedTileColor: const Color(0xFF1F7A4D),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),),
-                    leading: Icon(_sections[i].$2),
-                    title: Text(_sections[i].$1),
-                    onTap: () {
-                      _select(i);
-                      if (MediaQuery.sizeOf(context).width < 1000) {
-                        Navigator.pop(context);
-                      }
+                  child: Builder(
+                    builder: (context) {
+                      final active = _selected == i;
+                      final foreground =
+                          active ? Colors.white : const Color(0xFF263238);
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0xFF1F7A4D)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: ListTile(
+                          selected: active,
+                          selectedColor: foreground,
+                          textColor: foreground,
+                          iconColor: foreground,
+                          tileColor: Colors.transparent,
+                          selectedTileColor: Colors.transparent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          leading: Icon(_sections[i].$2),
+                          title: Text(
+                            _sections[i].$1,
+                            style: TextStyle(
+                              color: foreground,
+                              fontWeight:
+                                  active ? FontWeight.w700 : FontWeight.w500,
+                            ),
+                          ),
+                          onTap: () {
+                            _select(i);
+                            if (MediaQuery.sizeOf(context).width < 1000) {
+                              Navigator.pop(context);
+                            }
+                          },
+                        ),
+                      );
                     },
                   ),
                 ),
@@ -131,14 +173,18 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(_sections[i].$2,
-                                    size: 30, color: const Color(0xFF1F7A4D),),
+                                Icon(
+                                  _sections[i].$2,
+                                  size: 30,
+                                  color: const Color(0xFF1F7A4D),
+                                ),
                                 const SizedBox(height: 20),
                                 Text(
                                   _sections[i].$1,
                                   style: const TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w600,),
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                                 const SizedBox(height: 18),
                                 OutlinedButton.icon(
@@ -162,8 +208,10 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.verified_user_outlined,
-                        color: Color(0xFF1F7A4D),),
+                    const Icon(
+                      Icons.verified_user_outlined,
+                      color: Color(0xFF1F7A4D),
+                    ),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Text(
@@ -236,14 +284,37 @@ class _AuthorityWorkspaceState extends ConsumerState<AuthorityWorkspace> {
               child: Column(
                 children: [
                   AppBar(
-                    automaticallyImplyLeading: !wide,
+                    automaticallyImplyLeading: false,
+                    leadingWidth: wide ? 56 : 104,
+                    leading: Row(
+                      children: [
+                        if (!wide)
+                          Builder(
+                            builder: (context) => IconButton(
+                              tooltip: 'Open navigation',
+                              icon: const Icon(Icons.menu),
+                              onPressed: () =>
+                                  Scaffold.of(context).openDrawer(),
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: _selected == 0
+                              ? 'Back to sign in'
+                              : 'Back to overview',
+                          icon: const Icon(Icons.arrow_back),
+                          onPressed: _goBack,
+                        ),
+                      ],
+                    ),
                     title: Text(_sections[_selected].$1),
                     actions: [
                       Padding(
                         padding: const EdgeInsets.only(right: 24),
                         child: Center(
-                            child: Text(widget.session.user.name ??
-                                'Authority workspace',),),
+                          child: Text(
+                            widget.session.user.name ?? 'Authority workspace',
+                          ),
+                        ),
                       ),
                     ],
                   ),

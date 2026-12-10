@@ -13,6 +13,7 @@ import 'package:snakecare_mobile/src/features/offline_resilience/domain/emergenc
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
 import 'package:snakecare_mobile/src/core/localization/app_localizations.dart';
+import 'package:snakecare_mobile/src/core/theme/app_theme.dart';
 import 'package:snakecare_mobile/src/features/offline_resilience/data/emergency_platform_service.dart';
 import 'package:snakecare_mobile/src/features/offline_resilience/data/offline_resilience_store.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -94,7 +95,7 @@ class _OfflineResilienceScreenState
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: Text(context.tr('offline_center')),
-          backgroundColor: const Color(0xFF1E88E5),
+          backgroundColor: AppTheme.primaryGreen,
           foregroundColor: Colors.white,
           actions: const [LanguageMenu()],
         ),
@@ -159,7 +160,7 @@ class _OfflineResilienceScreenState
       );
 
   Widget _callAndSosCard() => Card(
-        color: const Color(0xFFE53935),
+        color: AppTheme.emergencyRed,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(children: [
@@ -179,7 +180,7 @@ class _OfflineResilienceScreenState
                   onPressed: () => launchUrl(Uri(scheme: 'tel', path: '112')),
                   style: FilledButton.styleFrom(
                       backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFFE53935)),
+                      foregroundColor: AppTheme.emergencyRed),
                   icon: const Icon(Icons.call),
                   label: Text(context.tr('call_112')),
                 ),
@@ -290,7 +291,7 @@ class _OfflineResilienceScreenState
           Text(
               'DO NOT cut, suck, wash, ice, massage, shock, or tightly tourniquet the wound.',
               style: TextStyle(
-                  color: Color(0xFFE53935), fontWeight: FontWeight.w800)),
+                  color: AppTheme.emergencyRed, fontWeight: FontWeight.w800)),
         ]),
       );
 
