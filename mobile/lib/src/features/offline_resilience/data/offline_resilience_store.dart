@@ -61,6 +61,28 @@ class OfflineResilienceStore {
   static int get pendingCount =>
       (box.get('sos_outbox', defaultValue: const <dynamic>[]) as List).length;
 
+  static String? get lastRegionalPack =>
+      box.get('last_regional_pack') as String?;
+
+  static Future<void> saveLastRegionalPack(String regionCode) =>
+      box.put('last_regional_pack', regionCode);
+
+  static String _voiceSummaryKey(String userId) => 'voice_summary_$userId';
+
+  static Map<String, dynamic>? emergencyVoiceSummary(String userId) {
+    final value = box.get(_voiceSummaryKey(userId));
+    return value is Map ? Map<String, dynamic>.from(value) : null;
+  }
+
+  static Future<void> saveEmergencyVoiceSummary(
+    String userId,
+    Map<String, dynamic> summary,
+  ) =>
+      box.put(_voiceSummaryKey(userId), summary);
+
+  static Future<void> deleteEmergencyVoiceSummary(String userId) =>
+      box.delete(_voiceSummaryKey(userId));
+
   static Future<void> queueSos(Map<String, dynamic> payload) async {
     final current = List<dynamic>.from(
       box.get('sos_outbox', defaultValue: const <dynamic>[]) as List,
@@ -85,4 +107,22 @@ class OfflineResilienceStore {
         'expected_return': expectedReturn.toIso8601String(),
         'created_at': DateTime.now().toIso8601String(),
       });
+
+  static Future<void> savePossibleSnakeSoundReport({
+    required double latitude,
+    required double longitude,
+  }) async {
+    final reports = List<dynamic>.from(
+      box.get('possible_snake_sound_reports', defaultValue: const <dynamic>[]) as List,
+    );
+    reports.add({
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'latitude': latitude,
+      'longitude': longitude,
+      'type': 'unverified_user_reported_sound',
+      'audio_saved': false,
+      'species_identified': false,
+    });
+    await box.put('possible_snake_sound_reports', reports);
+  }
 }

@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -12,10 +13,13 @@ import 'package:snakecare_mobile/src/features/medical_passport/domain/medical_pa
 import 'package:snakecare_mobile/src/features/offline_resilience/domain/emergency_share.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import 'package:snakecare_mobile/src/core/localization/app_localizations.dart';
 import 'package:snakecare_mobile/src/core/theme/app_theme.dart';
 import 'package:snakecare_mobile/src/features/offline_resilience/data/emergency_platform_service.dart';
 import 'package:snakecare_mobile/src/features/offline_resilience/data/offline_resilience_store.dart';
+import 'package:snakecare_mobile/src/features/regional_identifier/presentation/regional_identifier_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:snakecare_mobile/src/core/widgets/emergency_video_link.dart';
 
@@ -43,6 +47,8 @@ class _OfflineResilienceScreenState
   final selected = <String>{};
   final gatewayNumber = TextEditingController();
   final platformService = const EmergencyPlatformService();
+  final voiceRecognition = SpeechToText();
+  final voiceOutput = FlutterTts();
   StreamSubscription<List<ConnectivityResult>>? connectivitySubscription;
   bool online = true;
   bool responderMode = false;
@@ -64,6 +70,11 @@ class _OfflineResilienceScreenState
   EmergencyCapabilities? emergencyCapabilities;
   String transportStatus = 'No SOS transport attempted yet.';
   String signalStatus = 'Signal reading not checked.';
+  bool voiceListening = false;
+  String voiceStatus = 'Voice helper is idle. Tap Listen to start.';
+  String voiceTranscript = '';
+  bool voiceSummaryCached = false;
+  DateTime? voiceSummaryCachedAt;
 
   @override
   void initState() {
@@ -82,7 +93,307 @@ class _OfflineResilienceScreenState
   void dispose() {
     connectivitySubscription?.cancel();
     gatewayNumber.dispose();
+    unawaited(voiceRecognition.stop());
+    unawaited(voiceOutput.stop());
     super.dispose();
+  }
+
+  String _voiceLocale() {
+    final code = Localizations.localeOf(context).languageCode;
+    return switch (code) {
+      'hi' => 'hi-IN',
+      'mr' => 'mr-IN',
+      _ => 'en-IN',
+    };
+  }
+
+  Future<void> _speakOffline(String text) async {
+    if (kIsWeb) {
+      if (mounted) setState(() => voiceStatus =
+          'Offline speech is available in the Android and iOS app, not this browser build.');
+      return;
+    }
+    try {
+      final locale = _voiceLocale().toLowerCase();
+      final rawVoices = await voiceOutput.getVoices as List<dynamic>;
+      final voices = rawVoices
+          .whereType<Map>()
+          .map((voice) => Map<String, dynamic>.from(voice))
+          .where((voice) =>
+              (voice['locale'] as String? ?? '').toLowerCase().startsWith(
+                    locale.substring(0, 2),
+                  ))
+          .toList();
+      final offlineVoices = voices
+          .where((voice) => voice['network_required']?.toString() != '1')
+          .toList();
+      if (offlineVoices.isEmpty) {
+        throw StateError('No installed offline voice for $locale');
+      }
+      final selectedVoice = offlineVoices.firstWhere(
+        (voice) => (voice['locale'] as String? ?? '').toLowerCase() == locale,
+        orElse: () => offlineVoices.first,
+      );
+      await voiceOutput.setVoice({
+        'name': selectedVoice['name'].toString(),
+        'locale': selectedVoice['locale'].toString(),
+      });
+      await voiceOutput.setSpeechRate(0.42);
+      await voiceOutput.awaitSpeakCompletion(true);
+      await voiceOutput.speak(text);
+    } catch (_) {
+      if (mounted) setState(() => voiceStatus =
+          'No installed offline speech voice is available for ${_voiceLocale()}. Install a voice pack in the device speech settings, or read the instructions on screen.');
+    }
+  }
+
+  String _localizedFirstAid() => [
+        context.tr('keep_still'),
+        context.tr('move_away'),
+        context.tr('remove_tight'),
+        context.tr('carry_hospital'),
+        context.tr('no_cut'),
+        context.tr('no_ice'),
+        context.tr('no_tourniquet'),
+        context.tr('no_delay'),
+        context.tr('call_112_now'),
+      ].join(' ');
+
+  Future<void> _listenOffline() async {
+    if (kIsWeb) {
+      setState(() => voiceStatus =
+          'Offline speech recognition is available in the Android and iOS app, not this browser build.');
+      return;
+    }
+    if (voiceListening) {
+      await voiceRecognition.stop();
+      if (mounted) setState(() => voiceListening = false);
+      return;
+    }
+    try {
+    final available = await voiceRecognition.initialize(
+      onStatus: (status) {
+        if (mounted && (status == 'done' || status == 'notListening')) {
+          setState(() => voiceListening = false);
+        }
+      },
+      onError: (_) {
+        if (mounted) setState(() {
+          voiceListening = false;
+          voiceStatus = 'On-device speech recognition is unavailable. Install the offline speech pack for ${_voiceLocale()} in Android settings, or use the emergency buttons below.';
+        });
+      },
+    );
+    if (!available || !mounted) {
+      setState(() => voiceStatus = 'This phone has no speech recognizer available. Use the emergency buttons below.');
+      return;
+    }
+    setState(() {
+      voiceListening = true;
+      voiceTranscript = '';
+      voiceStatus = 'Listening on-device. Audio is not sent to SnakeCare.';
+    });
+    await voiceRecognition.listen(
+      localeId: _voiceLocale(),
+      listenOptions: SpeechListenOptions(
+        onDevice: true,
+        listenMode: ListenMode.dictation,
+        partialResults: false,
+      ),
+      onResult: (result) {
+        if (!result.finalResult || !mounted) return;
+        setState(() {
+          voiceTranscript = result.recognizedWords;
+          voiceListening = false;
+        });
+        unawaited(_handleOfflineVoiceCommand(result.recognizedWords));
+      },
+    );
+    } catch (_) {
+      if (mounted) setState(() {
+        voiceListening = false;
+        voiceStatus = 'Offline listening could not start. Install the on-device speech pack for ${_voiceLocale()} in device settings, or use the emergency buttons.';
+      });
+    }
+  }
+
+  Future<void> _handleOfflineVoiceCommand(String words) async {
+    final command = words.toLowerCase().trim();
+    if (mounted) setState(() => voiceStatus = 'Heard: $words');
+    if (RegExp(r'stop speaking|stop talking|चुप|बोलना बंद|बोलणे थांबवा').hasMatch(command)) {
+      await voiceOutput.stop();
+      if (mounted) setState(() => voiceStatus = 'Speech stopped.');
+      return;
+    }
+    if (RegExp(r'loud sound|heard a sound|heard snake|snake sound|सांप की आवाज|सापाचा आवाज|आवाज ऐकला').hasMatch(command)) {
+      await _recordPossibleSnakeSoundLocation();
+      return;
+    }
+    if (RegExp(r'regional snakes|snakes in my area|snakes around me|possible snakes|क्षेत्र में सांप|मेरे इलाके के सांप|माझ्या भागातील साप').hasMatch(command)) {
+      await _openRegionalIdentifier();
+      return;
+    }
+    if (RegExp(r'my medical summary|my patient information|my health information|मेरी स्वास्थ्य जानकारी|मेरी मेडिकल जानकारी|माझी आरोग्य माहिती|माझी वैद्यकीय माहिती').hasMatch(command)) {
+      await _speakCachedEmergencySummary();
+      return;
+    }
+    if (RegExp(r'first aid|snake bite|snakebite|help|प्राथमिक उपचार|सर्पदंश|मदत|सांप काटा|साप चावला').hasMatch(command)) {
+      await _speakOffline(_localizedFirstAid());
+      return;
+    }
+    if (RegExp(r'location|where am i|share location|स्थान|लोकेशन|मेरा स्थान|माझे स्थान').hasMatch(command)) {
+      await _refreshLocation();
+      final text = latitude == null || longitude == null
+          ? 'I could not get your location. Check location permission and GPS.'
+          : 'Location captured on this device. This does not identify a snake.';
+      if (mounted) setState(() => voiceStatus = text);
+      await _speakOffline(text);
+      return;
+    }
+    if (RegExp(r'call|ambulance|112|emergency|फोन|कॉल|आपातकाल|रुग्णवाहिका').hasMatch(command)) {
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Call emergency services?'),
+          content: const Text('This will open the phone dialler for 112. Confirm before placing the call.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Open dialler')),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        try {
+          final opened = await launchUrl(Uri(scheme: 'tel', path: '112'));
+          if (!opened && mounted) setState(() => voiceStatus = 'Dial 112 now.');
+        } catch (_) {
+          if (mounted) setState(() => voiceStatus = 'Dial 112 now.');
+        }
+      }
+      return;
+    }
+    await _speakOffline('I can read first aid, capture your location, open the regional shortlist, read your saved emergency summary after confirmation, or open the 112 dialler. Tap Listen before each command. I do not monitor continuously or listen to phone calls.');
+  }
+
+  Future<void> _recordPossibleSnakeSoundLocation() async {
+    await _refreshLocation();
+    if (latitude == null || longitude == null) {
+      if (mounted) setState(() => voiceStatus = 'Location unavailable. Enable GPS and location permission, then try again. No audio was saved.');
+      return;
+    }
+    if (kIsWeb) {
+      if (mounted) setState(() => voiceStatus = 'Location captured for this session, but this browser build will not save a location report. No audio was stored.');
+      return;
+    }
+    await OfflineResilienceStore.savePossibleSnakeSoundReport(
+      latitude: latitude!,
+      longitude: longitude!,
+    );
+    final reportCount = (OfflineResilienceStore.box.get(
+      'possible_snake_sound_reports', defaultValue: const <dynamic>[],
+    ) as List).length;
+    final message = 'Saved an unverified sound report at your current location. No audio was stored. This does not confirm a snake or identify its species. Report $reportCount is saved on this device.';
+    if (mounted) setState(() => voiceStatus = message);
+    await _speakOffline(message);
+  }
+
+  Future<void> _openRegionalIdentifier() async {
+    final region = OfflineResilienceStore.isReady
+        ? OfflineResilienceStore.lastRegionalPack
+        : null;
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => RegionalIdentifierScreen(
+        initialRegionCode: region,
+        onEmergencyHelp: () => Navigator.of(context).pop(),
+      ),
+    ));
+  }
+
+  Future<void> _saveEmergencyVoiceSummary() async {
+    final session = ref.read(authControllerProvider).valueOrNull;
+    final current = passport;
+    if (session == null || current == null || kIsWeb) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Store emergency summary on this device?'),
+        content: const Text('This saves your name, blood group, allergies, conditions, and medications in the app’s encrypted local store, for offline voice access. It stays on this device until you delete it. Only save this on a device you control.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Save on device')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await OfflineResilienceStore.saveEmergencyVoiceSummary(session.user.id, {
+      'cached_at': DateTime.now().toUtc().toIso8601String(),
+      'name': current.fullName ?? '',
+      'blood_group': current.bloodGroup,
+      'allergies': current.allergies.map((item) => item.allergen).toList(),
+      'conditions': current.conditions.map((item) => item.name).toList(),
+      'medications': current.medications.map((item) => item.name).toList(),
+    });
+    if (mounted) setState(() {
+      voiceSummaryCached = true;
+      voiceSummaryCachedAt = DateTime.now();
+    });
+  }
+
+  Future<void> _deleteEmergencyVoiceSummary() async {
+    final session = ref.read(authControllerProvider).valueOrNull;
+    if (session == null || kIsWeb) return;
+    await OfflineResilienceStore.deleteEmergencyVoiceSummary(session.user.id);
+    if (mounted) setState(() {
+      voiceSummaryCached = false;
+      voiceSummaryCachedAt = null;
+    });
+  }
+
+  Future<void> _speakCachedEmergencySummary() async {
+    final session = ref.read(authControllerProvider).valueOrNull;
+    final summary = session == null || kIsWeb
+        ? null
+        : OfflineResilienceStore.emergencyVoiceSummary(session.user.id);
+    if (summary == null) {
+      const text = 'No offline emergency summary is saved. While connected, open this screen and choose Save emergency summary on this device.';
+      if (mounted) setState(() => voiceStatus = text);
+      await _speakOffline(text);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Speak your emergency summary aloud?'),
+        content: const Text('Nearby people may hear this private health information.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Speak summary')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    String list(String key) {
+      final values = (summary[key] as List<dynamic>? ?? const <dynamic>[])
+          .whereType<String>().where((value) => value.trim().isNotEmpty).toList();
+      return values.isEmpty ? 'none recorded' : values.join(', ');
+    }
+    final name = (summary['name'] as String? ?? '').trim();
+    final hindi = Localizations.localeOf(context).languageCode == 'hi';
+    final marathi = Localizations.localeOf(context).languageCode == 'mr';
+    final labels = hindi
+        ? ['मरीज द्वारा दी गई आपातकालीन जानकारी', 'नाम', 'रक्त समूह', 'एलर्जी', 'बीमारियां', 'दवाइयां', 'कृपया मरीज और चिकित्सक से जानकारी की पुष्टि करें']
+        : marathi
+            ? ['रुग्णाने दिलेली आपत्कालीन माहिती', 'नाव', 'रक्तगट', 'अॅलर्जी', 'आजार', 'औषधे', 'कृपया रुग्ण आणि डॉक्टरांकडून माहिती तपासा']
+            : ['Patient-reported emergency summary', 'Name', 'Blood group', 'Allergies', 'Conditions', 'Medications', 'Please verify this information with the patient and clinicians'];
+    final savedAt = DateTime.tryParse(summary['cached_at'] as String? ?? '');
+    final ageNotice = hindi
+        ? 'यह जानकारी ${savedAt?.toLocal().toString() ?? 'अज्ञात समय'} पर इस डिवाइस में सहेजी गई थी और पुरानी हो सकती है।'
+        : marathi
+            ? 'ही माहिती ${savedAt?.toLocal().toString() ?? 'अज्ञात वेळी'} या डिव्हाइसवर साठवली होती आणि जुनी असू शकते.'
+            : 'This information was saved on ${savedAt?.toLocal().toString() ?? 'an unknown date'} and may be out of date.';
+    await _speakOffline('$ageNotice ${labels[0]}. ${name.isEmpty ? '' : '${labels[1]}: $name. '}${labels[2]}: ${summary['blood_group'] ?? 'not recorded'}. ${labels[3]}: ${list('allergies')}. ${labels[4]}: ${list('conditions')}. ${labels[5]}: ${list('medications')}. ${labels[6]}.');
   }
 
   void _setConnectivity(List<ConnectivityResult> result) {
@@ -108,6 +419,10 @@ class _OfflineResilienceScreenState
                     _statusBanner(),
                     const SizedBox(height: 14),
                     _callAndSosCard(),
+                    const SizedBox(height: 12),
+                    _offlineVoiceCard(),
+                    const SizedBox(height: 12),
+                    _regionalShortlistCard(),
                     const SizedBox(height: 12),
                     _transportStatusCard(),
                     const SizedBox(height: 16),
@@ -157,6 +472,77 @@ class _OfflineResilienceScreenState
           ),
           Text('${OfflineResilienceStore.pendingCount} pending'),
         ]),
+      );
+
+  Widget _offlineVoiceCard() => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Offline voice helper',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              const Text('Tap Listen before speaking. It handles a limited set of commands on-device; it does not continuously monitor or record loud sounds.'),
+              const SizedBox(height: 8),
+              Text(voiceStatus),
+              if (voiceTranscript.isNotEmpty)
+                SelectableText('Recognized words: $voiceTranscript'),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _listenOffline,
+                icon: Icon(voiceListening ? Icons.stop : Icons.mic),
+                label: Text(voiceListening ? 'Stop listening' : 'Listen'),
+              ),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => unawaited(_handleOfflineVoiceCommand('first aid')),
+                    icon: const Icon(Icons.record_voice_over),
+                    label: const Text('Speak first aid'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => unawaited(_refreshLocation()),
+                    icon: const Icon(Icons.my_location),
+                    label: const Text('Capture location'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _recordPossibleSnakeSoundLocation,
+                    icon: const Icon(Icons.campaign_outlined),
+                    label: const Text('Report nearby sound'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _openRegionalIdentifier,
+                    icon: const Icon(Icons.travel_explore_outlined),
+                    label: const Text('Regional snake shortlist'),
+                  ),
+                ],
+              ),
+              if (!kIsWeb) ...[
+                const Divider(),
+                Text(voiceSummaryCached
+                    ? 'Encrypted emergency summary is saved on this device${voiceSummaryCachedAt == null ? '' : ' • ${voiceSummaryCachedAt!.toLocal()}'}; it may be out of date.'
+                    : 'Patient summary voice access is optional and off until you choose to save it.'),
+                Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+                  TextButton.icon(
+                    onPressed: passport == null ? null : _saveEmergencyVoiceSummary,
+                    icon: const Icon(Icons.health_and_safety_outlined),
+                    label: const Text('Save emergency summary on device'),
+                  ),
+                  if (voiceSummaryCached)
+                    TextButton.icon(
+                      onPressed: _deleteEmergencyVoiceSummary,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Delete saved summary'),
+                    ),
+                ]),
+              ],
+              const Text('Offline speech requires an installed on-device speech pack and voice for the selected language. Text and emergency controls stay available if speech is missing.'),
+            ],
+          ),
+        ),
       );
 
   Widget _callAndSosCard() => Card(
@@ -704,6 +1090,13 @@ class _OfflineResilienceScreenState
             'Sign in to load Medical Passport contacts, or enter a number manually.');
       return;
     }
+    if (!kIsWeb && OfflineResilienceStore.isReady) {
+      final saved = OfflineResilienceStore.emergencyVoiceSummary(session.user.id);
+      setState(() {
+        voiceSummaryCached = saved != null;
+        voiceSummaryCachedAt = DateTime.tryParse(saved?['cached_at'] as String? ?? '');
+      });
+    }
     try {
       final data = await ref
           .read(medicalPassportRepositoryProvider)
@@ -711,6 +1104,8 @@ class _OfflineResilienceScreenState
       if (!mounted) return;
       setState(() {
         passport = data;
+        voiceSummaryCached = !kIsWeb &&
+            OfflineResilienceStore.emergencyVoiceSummary(session.user.id) != null;
         contactStatus = contacts.isEmpty
             ? 'No saved contacts. Add them in Medical Passport.'
             : 'Saved Medical Passport contacts • tap to select';
@@ -723,6 +1118,16 @@ class _OfflineResilienceScreenState
             'Could not reload contacts. Enter a number manually or try again when connected.');
     }
   }
+
+  Widget _regionalShortlistCard() => Card(
+        child: ListTile(
+          leading: const Icon(Icons.travel_explore_outlined),
+          title: const Text('Regional snake shortlist'),
+          subtitle: const Text('Browse occurrence-based regional candidates offline. Choose the state or district manually; this is not snake identification or a habitat prediction.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _openRegionalIdentifier,
+        ),
+      );
 
   Future<void> _registerTrip() async {
     final contact = TextEditingController(

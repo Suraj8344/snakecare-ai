@@ -11,6 +11,20 @@ import 'package:snakecare_mobile/src/features/emergency_handoff/domain/emergency
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+enum _CallerQuestion {
+  outOfScope,
+  identity,
+  location,
+  symptoms,
+  incidentTime,
+  consciousness,
+  allergies,
+  medicines,
+  callback,
+  emergencyContact,
+  language,
+}
+
 String? selectPreferredSpeechLanguage(Iterable<Object?> languages) {
   final available = languages
       .whereType<String>()
@@ -48,6 +62,9 @@ class _EmergencyHandoffScreenState
     extends ConsumerState<EmergencyHandoffScreen> {
   late final TextEditingController emergencyId =
       TextEditingController(text: widget.emergencyId);
+  late final TextEditingController demoPhone = TextEditingController(
+    text: const String.fromEnvironment('DEMO_PHONE_NUMBER'),
+  );
   final callerQuestion = TextEditingController();
   final speech = SpeechToText();
   final tts = FlutterTts();
@@ -68,6 +85,7 @@ class _EmergencyHandoffScreenState
   bool listening = false;
   bool speaking = false;
   bool speechOutputReady = false;
+  bool localOfflineAnswer = false;
   int? secondsRemaining;
   Timer? timer;
 
@@ -103,6 +121,7 @@ class _EmergencyHandoffScreenState
     unawaited(speech.stop());
     unawaited(tts.stop());
     emergencyId.dispose();
+    demoPhone.dispose();
     callerQuestion.dispose();
     super.dispose();
   }
@@ -211,11 +230,17 @@ class _EmergencyHandoffScreenState
   }
 
   Future<void> toggleListening() async {
+    if (kIsWeb) {
+      setState(() => error =
+          'On-device caller-question listening is available in the Android/iOS app. Type a question here in the browser.');
+      return;
+    }
     if (listening) {
       await speech.stop();
       if (mounted) setState(() => listening = false);
       return;
     }
+    try {
     final available = await speech.initialize(
       onStatus: (status) {
         if (mounted && (status == 'done' || status == 'notListening')) {
@@ -223,7 +248,10 @@ class _EmergencyHandoffScreenState
         }
       },
       onError: (_) {
-        if (mounted) setState(() => listening = false);
+        if (mounted) setState(() {
+          listening = false;
+          error = 'On-device speech recognition is unavailable. Install the offline ${_voiceLocale()} speech pack or type the question.';
+        });
       },
     );
     if (!available || !mounted) {
@@ -238,6 +266,12 @@ class _EmergencyHandoffScreenState
       error = null;
     });
     await speech.listen(
+      localeId: _voiceLocale(),
+      listenOptions: SpeechListenOptions(
+        onDevice: true,
+        listenMode: ListenMode.dictation,
+        partialResults: true,
+      ),
       onResult: (result) {
         callerQuestion.text = result.recognizedWords;
         callerQuestion.selection = TextSelection.collapsed(
@@ -246,6 +280,12 @@ class _EmergencyHandoffScreenState
         if (mounted) setState(() {});
       },
     );
+    } catch (_) {
+      if (mounted) setState(() {
+        listening = false;
+        error = 'Could not start on-device speech recognition. Install the offline ${_voiceLocale()} speech pack or type the question.';
+      });
+    }
   }
 
   Future<void> askGemini() async {
@@ -254,6 +294,7 @@ class _EmergencyHandoffScreenState
     if (current == null || transcript.length < 2) return;
     await speech.stop();
     if (mounted) setState(() => listening = false);
+    localOfflineAnswer = false;
     await _run(() async {
       voiceAnswer = await ref
           .read(emergencyHandoffRepositoryProvider)
@@ -264,6 +305,125 @@ class _EmergencyHandoffScreenState
     // user gesture. The network request above consumes that gesture, so web
     // users explicitly press the playback button once the answer is ready.
     if (!kIsWeb && voiceAnswer != null && error == null) await speakAnswer();
+  }
+
+  String _voiceLocale() {
+    final language = Localizations.localeOf(context).languageCode;
+    return switch (language) {
+      'hi' => 'hi-IN',
+      'mr' => 'mr-IN',
+      _ => 'en-IN',
+    };
+  }
+
+  Future<void> answerOfflineCaller() async {
+    final current = handoff;
+    final transcript = callerQuestion.text.trim().toLowerCase();
+    if (current == null || transcript.isEmpty) return;
+
+    final intents = <_CallerQuestion, RegExp>{
+      _CallerQuestion.identity: RegExp(r'patient name|who is the patient|name|मरीज का नाम|रुग्णाचे नाव|नाव काय'),
+      _CallerQuestion.location: RegExp(r'where|location|address|कहां|कहाँ|स्थान|पत्ता|कुठे'),
+      _CallerQuestion.symptoms: RegExp(r'symptom|what happened|लक्षण|तक्रार|काय झाले'),
+      _CallerQuestion.incidentTime: RegExp(r'when|time|कब|कधी|वेळ'),
+      _CallerQuestion.consciousness: RegExp(r'conscious|awake|होश|शुद्ध|जागे'),
+      _CallerQuestion.allergies: RegExp(r'allerg|reaction|एलर्जी|अॅलर्जी|ऍलर्जी'),
+      _CallerQuestion.medicines: RegExp(r'medicine|medication|drug|दवा|औषध'),
+      _CallerQuestion.callback: RegExp(r'callback|phone number|contact number|फोन नंबर|दूरध्वनी'),
+      _CallerQuestion.emergencyContact: RegExp(r'emergency contact|परिजन|आपत्कालीन संपर्क|आपत्कालीन संपर्क'),
+      _CallerQuestion.language: RegExp(r'preferred language|which language|भाषा|कोणती भाषा'),
+    };
+    final matches = intents.entries
+        .where((entry) => entry.value.hasMatch(transcript));
+    final intent = matches.isEmpty ? null : matches.first.key;
+    final language = Localizations.localeOf(context).languageCode;
+    final hindi = language == 'hi';
+    final marathi = language == 'mr';
+    if (intent == null) {
+      answer = SimulatedOperatorAnswer(
+        question: _CallerQuestion.outOfScope.name,
+        answer: hindi
+            ? 'यह ऑफलाइन सहायक केवल सहेजे गए सारांश के सीमित प्रश्नों का उत्तर दे सकता है। अन्य जानकारी के लिए मरीज या चिकित्सक से पूछें।'
+            : marathi
+                ? 'हा ऑफलाइन सहाय्यक साठवलेल्या सारांशातील मर्यादित प्रश्नांचीच उत्तरे देऊ शकतो. इतर माहितीसाठी रुग्ण किंवा डॉक्टरांना विचारा.'
+                : 'This offline helper can answer only allow-listed questions from the saved snapshot. Ask the patient or a clinician for anything else.',
+        source: 'offline_allow_list',
+        missing: true,
+        simulationOnly: true,
+      );
+      voiceAnswer = null;
+      localOfflineAnswer = true;
+      if (mounted) setState(() => error = null);
+      return;
+    }
+    final summary = current.structuredSummary;
+    final section = switch (intent) {
+      _CallerQuestion.identity || _CallerQuestion.callback => 'identity',
+      _CallerQuestion.location ||
+      _CallerQuestion.symptoms ||
+      _CallerQuestion.incidentTime ||
+      _CallerQuestion.consciousness => 'emergency',
+      _ => 'medical_passport',
+    };
+    final fieldName = switch (intent) {
+      _CallerQuestion.identity => 'name',
+      _CallerQuestion.callback => 'callback',
+      _CallerQuestion.location => 'location',
+      _CallerQuestion.symptoms => 'symptoms',
+      _CallerQuestion.incidentTime => 'occurred_at',
+      _CallerQuestion.consciousness => 'consciousness',
+      _CallerQuestion.allergies => 'allergies',
+      _CallerQuestion.medicines => 'medicines',
+      _CallerQuestion.emergencyContact => 'emergency_contact',
+      _CallerQuestion.language => 'preferred_language',
+      _CallerQuestion.outOfScope => '',
+    };
+    final data = summary[section] is Map
+        ? Map<String, dynamic>.from(summary[section] as Map)
+        : const <String, dynamic>{};
+    final field = data[fieldName] is Map
+        ? Map<String, dynamic>.from(data[fieldName] as Map)
+        : const <String, dynamic>{};
+    final labels = <_CallerQuestion, String>{
+      _CallerQuestion.identity: hindi ? 'मरीज का नाम' : marathi ? 'रुग्णाचे नाव' : 'Patient name',
+      _CallerQuestion.location: hindi ? 'आपातकालीन स्थान' : marathi ? 'आपत्कालीन ठिकाण' : 'Emergency location',
+      _CallerQuestion.symptoms: hindi ? 'बताए गए लक्षण' : marathi ? 'नोंदवलेली लक्षणे' : 'Reported symptoms',
+      _CallerQuestion.incidentTime: hindi ? 'घटना का समय' : marathi ? 'घटनेची वेळ' : 'Incident time',
+      _CallerQuestion.consciousness: hindi ? 'बताई गई चेतना की स्थिति' : marathi ? 'नोंदवलेली शुद्धीची स्थिती' : 'Reported consciousness',
+      _CallerQuestion.allergies: hindi ? 'दर्ज एलर्जी' : marathi ? 'नोंदवलेल्या अॅलर्जी' : 'Recorded allergies',
+      _CallerQuestion.medicines: hindi ? 'वर्तमान दवाइयां' : marathi ? 'सध्याची औषधे' : 'Current medicines',
+      _CallerQuestion.callback: hindi ? 'वापस कॉल करने का नंबर' : marathi ? 'परत संपर्क क्रमांक' : 'Callback number',
+      _CallerQuestion.emergencyContact: hindi ? 'आपातकालीन संपर्क' : marathi ? 'आपत्कालीन संपर्क' : 'Emergency contact',
+      _CallerQuestion.language: hindi ? 'पसंदीदा भाषा' : marathi ? 'पसंतीची भाषा' : 'Preferred language',
+      _CallerQuestion.outOfScope: hindi ? 'अनुरोध' : marathi ? 'विनंती' : 'Request',
+    };
+    final missing = field['missing'] != false || field['value'] == null;
+    final value = field['value'];
+    String rendered;
+    if (missing) {
+      rendered = hindi
+          ? 'सहेजे गए सारांश में ${labels[intent]} दर्ज नहीं है।'
+          : marathi
+              ? 'साठवलेल्या सारांशात ${labels[intent]} नोंदवलेले नाही.'
+              : '${labels[intent]} is not recorded in the saved snapshot.';
+    } else if (intent == _CallerQuestion.location && value is Map) {
+      final location = Map<String, dynamic>.from(value);
+      rendered = location['label'] is String && (location['label'] as String).isNotEmpty
+          ? '${hindi ? 'निकटतम स्थान' : marathi ? 'जवळचे ठिकाण' : 'Nearest place'}: ${location['label']}; ${hindi ? 'निर्देशांक' : marathi ? 'निर्देशांक' : 'coordinates'}: ${location['latitude']}, ${location['longitude']}'
+          : '${hindi ? 'निर्देशांक' : marathi ? 'निर्देशांक' : 'Coordinates'}: ${location['latitude']}, ${location['longitude']}; ${hindi ? 'निकटतम स्थान उपलब्ध नहीं है।' : marathi ? 'जवळचे ठिकाण उपलब्ध नाही.' : 'nearest place is unavailable.'}';
+    } else {
+      rendered = '${labels[intent]}: ${value is List ? value.join(', ') : value}';
+    }
+    answer = SimulatedOperatorAnswer(
+      question: intent.name,
+      answer: rendered,
+      source: field['source'] as String? ?? 'patient-consented snapshot',
+      missing: missing,
+      simulationOnly: true,
+    );
+    voiceAnswer = null;
+    localOfflineAnswer = true;
+    if (mounted) setState(() => error = null);
   }
 
   Future<void> _configureSpeechOutput() async {
@@ -288,6 +448,10 @@ class _EmergencyHandoffScreenState
   Future<void> speakAnswer() async {
     final text = voiceAnswer?.answer ?? answer?.answer;
     if (text == null || text.isEmpty) return;
+    if (localOfflineAnswer) {
+      await _speakLocalAnswer(text);
+      return;
+    }
     if (kIsWeb) {
       if (mounted) {
         setState(() {
@@ -353,19 +517,48 @@ class _EmergencyHandoffScreenState
     }
   }
 
+  Future<void> _speakLocalAnswer(String text) async {
+    if (kIsWeb) {
+      if (mounted) {
+        setState(() => error =
+            'Local speech output is available in the Android/iOS app, not in this browser rehearsal.');
+      }
+      return;
+    }
+    try {
+      final locale = _voiceLocale().toLowerCase();
+      final voices = (await tts.getVoices as List<dynamic>)
+          .whereType<Map>()
+          .map((voice) => Map<String, dynamic>.from(voice))
+          .where((voice) =>
+              (voice['locale'] as String? ?? '')
+                  .toLowerCase()
+                  .startsWith(locale.substring(0, 2)) &&
+              voice['network_required']?.toString() != '1')
+          .toList();
+      if (voices.isEmpty) {
+        throw StateError('No local TTS voice installed for $locale');
+      }
+      final voice = voices.firstWhere(
+        (item) => (item['locale'] as String? ?? '').toLowerCase() == locale,
+        orElse: () => voices.first,
+      );
+      await tts.setVoice({
+        'name': voice['name'].toString(),
+        'locale': voice['locale'].toString(),
+      });
+      await tts.setSpeechRate(0.42);
+      await tts.awaitSpeakCompletion(true);
+      await tts.speak(text);
+    } catch (_) {
+      if (mounted) setState(() {
+        error = 'No local speech voice for ${_voiceLocale()} is installed. Read the answer on screen or install an offline device voice pack.';
+      });
+    }
+  }
+
   Future<void> call112() async {
     final current = handoff;
-    if (current != null) {
-      try {
-        handoff = await ref.read(emergencyHandoffRepositoryProvider).action(
-              widget.accessToken,
-              current.id,
-              'manual-call-intent',
-            );
-      } catch (_) {
-        // An API failure must never block the emergency dialler.
-      }
-    }
     var opened = false;
     try {
       opened = await launchUrl(Uri(scheme: 'tel', path: '112'));
@@ -378,6 +571,57 @@ class _EmergencyHandoffScreenState
           content: Text('Dialler unavailable. Dial 112 manually now.'),
         ),
       );
+    }
+    if (current != null) {
+      unawaited(_recordCallIntent(current.id));
+    }
+  }
+
+  Future<void> _recordCallIntent(String handoffId) async {
+    try {
+      final updated = await ref
+          .read(emergencyHandoffRepositoryProvider)
+          .action(widget.accessToken, handoffId, 'manual-call-intent');
+      if (mounted) setState(() => handoff = updated);
+    } catch (_) {
+      // Rehearsal logging must never delay or block the phone dialler.
+    }
+  }
+
+  Future<void> callDemoNumber() async {
+    final number = demoPhone.text.replaceAll(RegExp(r'[^+0-9]'), '');
+    if (!RegExp(r'^\+?[0-9]{7,15}$').hasMatch(number)) {
+      setState(() => error =
+          'Enter a valid demo phone number. This field is not saved to the project.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Open demo call?'),
+        content: Text(
+          'This opens your phone dialler for $number. It is a presentation demo and does not contact 112 or ERSS.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Open demo dialler'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final opened = await launchUrl(Uri(scheme: 'tel', path: number));
+      if (!opened && mounted) {
+        setState(() => error = 'Dialler unavailable. No call was placed.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = 'Dialler unavailable. No call was placed.');
     }
   }
 
@@ -421,7 +665,7 @@ class _EmergencyHandoffScreenState
                 child: const Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'SIMULATION ONLY — SnakeCare will not call 112, contact ERSS, or dispatch help. Do not wait for this screen in an emergency.',
+                    'REHEARSAL ONLY — this screen does not contact ERSS or dispatch help. The separate Call 112 button opens the real 112 dialler only when pressed. Do not wait for this rehearsal in an emergency.',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -432,6 +676,39 @@ class _EmergencyHandoffScreenState
                 onPressed: call112,
                 icon: const Icon(Icons.call),
                 label: const Text('Call 112 now (opens dialler)'),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('Presentation demo call',
+                          style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Separate from emergency calling. Opens the dialler for an authorized demo number only; it never pretends to call 112. Type the number here to keep it out of source files. A number supplied with DEMO_PHONE_NUMBER is included in that demo build.',
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: demoPhone,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Demo phone number',
+                          hintText: 'Enter at runtime or set DEMO_PHONE_NUMBER',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const Key('demo_call_number'),
+                        onPressed: callDemoNumber,
+                        icon: const Icon(Icons.phone_forwarded_outlined),
+                        label: const Text('Open demo dialler (not 112)'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 20),
               if (handoff == null)
@@ -575,6 +852,10 @@ class _EmergencyHandoffScreenState
                   const Text(
                     'Supported questions: patient name, emergency location, reported symptoms, incident time, consciousness, allergies, medicines, callback number, emergency contact, and preferred language.',
                   ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'This is a rehearsal, not an ERSS connection. The app cannot receive normal phone-call audio. With consent, use speakerphone and tap Listen; recognition is requested on-device.',
+                  ),
                   const SizedBox(height: 12),
                   TextField(
                     key: const Key('voice_question'),
@@ -606,6 +887,13 @@ class _EmergencyHandoffScreenState
                         : null,
                     icon: const Icon(Icons.psychology_alt_outlined),
                     label: const Text('Classify with Gemini and answer'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('answer_offline_snapshot'),
+                    onPressed: busy ? null : answerOfflineCaller,
+                    icon: const Icon(Icons.offline_bolt_outlined),
+                    label: const Text('Answer from local snapshot (offline)'),
                   ),
                   if (voiceAnswer != null) ...[
                     const SizedBox(height: 12),
